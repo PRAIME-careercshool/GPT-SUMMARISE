@@ -1,0 +1,7 @@
+python-dotenv>=1.0.1
+requests>=2.32.0
+numpy>=1.26.0
+sounddevice>=0.4.7
+soundfile>=0.12.1
+transformers>=4.44.0
+torch>=2.2.0
