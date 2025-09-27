@@ -1,0 +1,12 @@
+# Noise reduction & VAD stack for Python 3.10
+
+# Core DSP stack
+librosa==0.10.2.post1
+noisereduce==3.0.1
+audioread>=3.0.0
+soxr>=0.3.7
+
+# WebRTC VAD
+# - Windows에선 미리 빌드된 wheel 배포본을 쓰도록 분기
+webrtcvad; platform_system != "Windows"
+webrtcvad-wheels; platform_system == "Windows"
