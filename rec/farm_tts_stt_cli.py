@@ -59,6 +59,10 @@ ELEVEN_MODEL_ID  = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2").st
 
 HF_STT_MODEL_ID  = os.getenv("HF_STT_MODEL_ID", "openai/whisper-small").strip()
 HF_TOKEN         = os.getenv("HF_TOKEN", "").strip()
+STT_LANGUAGE     = os.getenv("STT_LANGUAGE", "ko").strip().lower()  # ""이면 자동 감지
+STT_TASK         = os.getenv("STT_TASK", "transcribe").strip().lower()  # transcribe|translate
+FORCE_DECODER_IDS_OFF = os.getenv("FORCE_DECODER_IDS_OFF", "true").strip().lower() in ("1","true","yes")
+
 
 SAMPLE_RATE      = int(os.getenv("SAMPLE_RATE", "16000"))
 MAX_DURATION_SEC = float(os.getenv("MAX_DURATION_SEC", "20"))
@@ -255,23 +259,48 @@ def record_until_silence(cfg: RecordConfig) -> np.ndarray:
 # -----------------------------
 def build_asr_pipeline():
     """
-    HF transformers pipeline 로더 (GPU 있으면 자동 사용)
-    numpy float 오디오와 sampling_rate=16000 입력을 처리
+    HF transformers ASR 파이프라인 빌드
+    - Whisper 대형 모델에서 권장되는 방식: generate_kwargs로 task/language 지정
+    - 경고 억제: forced_decoder_ids 비활성화(옵션)
     """
     device = 0 if torch.cuda.is_available() else -1
-    kwargs = {}
+    # GPU면 fp16으로 VRAM 절약, CPU면 fp32
+    torch_dtype = torch.float16 if (device == 0) else torch.float32
+
+    kwargs = {
+        "task": "automatic-speech-recognition",
+        "model": HF_STT_MODEL_ID,
+        "device": device,
+        "chunk_length_s": 30,
+        "return_timestamps": False,
+        "torch_dtype": torch_dtype,
+    }
     if HF_TOKEN:
-        kwargs["use_auth_token"] = HF_TOKEN  # (필요 시)
-    print(f"[STT] 모델 로드 중: {HF_STT_MODEL_ID} (device={device})")
-    asr = pipeline(
-        task="automatic-speech-recognition",
-        model=HF_STT_MODEL_ID,
-        device=device,
-        chunk_length_s=30,
-        return_timestamps=False,
-        **kwargs
-    )
+        kwargs["use_auth_token"] = HF_TOKEN
+
+    # Whisper 신방식: 언어/태스크를 generate_kwargs로 지정
+    generate_kwargs = {"task": STT_TASK}
+    if STT_LANGUAGE:  # 비어있지 않으면 고정
+        generate_kwargs["language"] = STT_LANGUAGE
+
+    print(f"[STT] 모델 로드: {HF_STT_MODEL_ID} (device={device}, dtype={torch_dtype})")
+    print(f"[STT] generate_kwargs: {generate_kwargs}")
+
+    asr = pipeline(**kwargs, generate_kwargs=generate_kwargs)
+
+    # 경고 억제: 과거 방식의 forced_decoder_ids가 세팅돼 있으면 끄기
+    try:
+        if FORCE_DECODER_IDS_OFF:
+            if hasattr(asr.model, "generation_config"):
+                asr.model.generation_config.forced_decoder_ids = None
+            if hasattr(asr.model, "config"):
+                asr.model.config.forced_decoder_ids = None
+            print("[STT] forced_decoder_ids = None (경고 억제)")
+    except Exception as e:
+        print(f"[STT] forced_decoder_ids 조정 중 무시 가능한 오류: {e}")
+
     return asr
+
 
 def transcribe_numpy(asr, audio: np.ndarray, sr: int) -> str:
     if audio.size == 0:
